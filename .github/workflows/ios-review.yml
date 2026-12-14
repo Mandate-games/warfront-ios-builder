@@ -10,6 +10,7 @@ on:
       replace_pending: {description: "take the version waiting for review out of review and make it this version (yes/empty)", default: "yes"}
       whats_new: {description: "What's New text for every language (empty = keep the text already there)", default: ""}
       status_only: {description: "only list the versions and their review states (yes/empty)", default: ""}
+      key_from: {description: "read the App Store key from this version's iPhone input instead (when the version's own input is gone from the private download; the build number then comes from the version, 1.80 -> 180)", default: ""}
 permissions:
   contents: read
 concurrency:
@@ -27,22 +28,34 @@ jobs:
       - name: The App Store key from the game server's private download
         env:
           BASE: ${{ secrets.WARFRONT_BUILDS_URL }}
+          KEY_FROM: ${{ inputs.key_from }}
         run: |
           set -euo pipefail
           [ -n "$BASE" ] || { echo "::error::Secret WARFRONT_BUILDS_URL is missing"; exit 1; }
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::version looks wrong"; exit 1; }
           mkdir -p "$RUNNER_TEMP/in" && cd "$RUNNER_TEMP/in"
-          curl -fsSL --retry 3 "$BASE/warfront-ios-input-$VERSION.tar" -o in.tar
+          # Keeper 14 Dec 2026: the private download keeps only recent files, so 1.80's input was gone when its review was
+          # sent. Every input carries the same App Store key, so key_from can name a newer version's input for the key.
+          SRC="${KEY_FROM:-$VERSION}"
+          [[ "$SRC" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::key_from looks wrong"; exit 1; }
+          curl -fsSL --retry 3 "$BASE/warfront-ios-input-$SRC.tar" -o in.tar
           tar -xf in.tar && rm -f in.tar
           for f in asc-key-id asc-issuer-id asc-key.p8; do test -s "keys/$f" || { echo "::error::keys/$f missing in the input"; exit 1; }; done
           for f in asc-key-id asc-issuer-id; do echo "::add-mask::$(tr -d '\r\n' < keys/$f)"; done
           python3 - <<'PY'
           import json, os
           d = json.load(open("IOS_INPUT.json"))
-          assert d["version"] == os.environ["VERSION"], d
+          want = os.environ["VERSION"]
+          if os.environ.get("KEY_FROM"):
+              major, minor = want.split(".")
+              build = str(int(major) * 100 + int(minor))
+              print("App Store key from the", d["version"], "input; version", want, "build", build)
+          else:
+              assert d["version"] == want, d
+              build = d["build"]
+              print("Version", d["version"], "build", build)
           with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write("BUILD=%s\n" % d["build"])
-          print("Version", d["version"], "build", d["build"])
+              env.write("BUILD=%s\n" % build)
           PY
       - name: Send it to App Review
         env:
