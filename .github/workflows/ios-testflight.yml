@@ -172,6 +172,14 @@ jobs:
           else
             echo "This game source has no Sign in with Apple yet (row 735); skipped."
           fi
+      - name: Apple's in-app purchase - build the native part and switch it on (owner 27 Dec 2026)
+        run: |
+          set -euo pipefail
+          if [ -f source/tools/ios_store.py ]; then
+            python3 source/tools/ios_store.py prepare source/game source/game/export_presets.cfg
+          else
+            echo "This game source has no in-app purchase yet; skipped."
+          fi
       - name: Export the Xcode project
         run: |
           set -uo pipefail
