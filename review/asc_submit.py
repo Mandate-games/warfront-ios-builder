@@ -105,6 +105,18 @@ def main():
                 call("POST", "/v1/appStoreReviewDetails", {"data": {"type": "appStoreReviewDetails", "attributes": attrs,
                      "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": new["id"]}}}}})
             print("REVIEW INFORMATION copied from", live["attributes"].get("versionString"))
+    # A run that Apple broke off (HTTP 500 on submit) leaves the version inside an unsent submission: send that one.
+    for s in call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&filter[platform]=IOS&limit=20")["data"]:
+        state = s["attributes"].get("state")
+        if state == "COMPLETE":
+            continue
+        items = (call("GET", f"/v1/reviewSubmissions/{s['id']}/items?include=appStoreVersion&limit=20", ok_fail=True) or {}).get("data", [])
+        mine = any(((i.get("relationships", {}).get("appStoreVersion") or {}).get("data") or {}).get("id") == new["id"] for i in items)
+        print("review submission", state, "items", len(items), "has this version" if mine else "")
+        if mine and state == "READY_FOR_REVIEW":
+            r = call("PATCH", f"/v1/reviewSubmissions/{s['id']}", {"data": {"type": "reviewSubmissions", "id": s["id"], "attributes": {"submitted": True}}})
+            print("SUBMITTED FOR REVIEW:", want_v, "build", want_b, "->", r["data"]["attributes"].get("state"))
+            return
     sub = call("POST", "/v1/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"},
                "relationships": {"app": {"data": {"type": "apps", "id": APP}}}}}, ok_fail=True)
     if sub is None:
