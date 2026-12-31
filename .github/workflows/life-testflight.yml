@@ -1,0 +1,60 @@
+name: Life Mandate iPhone and iPad to TestFlight (free Mac in a public repo)
+# iPhone apps can only be signed on a Mac; GitHub's Macs are free in PUBLIC repositories. This public repository holds NO game code and NO keys:
+# our own game server writes the whole Xcode project with the game's file locked (Life Mandate's server/deploy.sh, ios_project) and puts it into ONE
+# private file, downloaded with the link in the only secret here, WARFRONT_BUILDS_URL. What the Mac does with it is in that file too (ci/build.sh).
+# Nothing is kept: no artifacts, no uploaded logs (they would be public), the work folder is deleted at the end. Every key value is masked in the log.
+# TestFlight only: App Review only after the owner has played the build.
+on:
+  workflow_dispatch:
+    inputs:
+      which: {description: "release = the version players have, test = the one still on hold", required: true, type: choice, options: [release, test], default: release}
+      upload: {description: "true = send it to TestFlight, false = only see whether it can be built and signed", required: true, type: boolean, default: true}
+permissions:
+  contents: read
+concurrency:
+  group: life-ios
+  cancel-in-progress: false
+jobs:
+  # A 1-minute Linux check first, so no Mac starts when the server has not made the project yet.
+  ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      file: ${{ steps.look.outputs.file }}
+    steps:
+      - name: The iPhone project must be on the game server
+        id: look
+        env:
+          BASE: ${{ secrets.WARFRONT_BUILDS_URL }}
+          WHICH: ${{ inputs.which }}
+        run: |
+          [ -n "$BASE" ] || { echo "::error::Secret WARFRONT_BUILDS_URL is missing (see README)"; exit 1; }
+          f=life-ios-input.tar.gz; [ "$WHICH" != "test" ] || f=life-ios-input-test.tar.gz
+          curl -fsI "$BASE/$f" >/dev/null || { echo "::error::No iPhone project ($WHICH) on the game server yet (https://lifemandate.app/content/ios-status.txt)"; exit 1; }
+          echo "file=$f" >> "$GITHUB_OUTPUT"
+          echo "The iPhone project ($WHICH) is ready."
+  ios:
+    needs: ready
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - name: Download the iPhone project from the game server (private link)
+        env:
+          BASE: ${{ secrets.WARFRONT_BUILDS_URL }}
+          FILE: ${{ needs.ready.outputs.file }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "$BASE/$FILE" -o "$RUNNER_TEMP/in.tar.gz"
+          tar -xzf "$RUNNER_TEMP/in.tar.gz" && rm -f "$RUNNER_TEMP/in.tar.gz"
+          for f in asc-key-id asc-issuer-id apple-team-id asc-key.p8; do test -s "keys/$f" || { echo "::error::keys/$f missing in the project file"; exit 1; }; done
+          for f in asc-key-id asc-issuer-id apple-team-id; do echo "::add-mask::$(tr -d '\r\n' < keys/$f)"; done
+          test -s ci/build.sh && test -s IOS_INPUT.json
+      - name: Sign it and send it to TestFlight
+        env:
+          UPLOAD: ${{ inputs.upload }}
+        run: bash ci/build.sh
+      - name: Remove the temporary certificate, profile, keychain and keys
+        if: always()
+        run: |
+          ASC_KEYS="$PWD/keys" ASC_STATE="$RUNNER_TEMP/life-ios-signing/state.json" python3 ci/asc.py cleanup || true
+          rm -rf "$HOME/.appstoreconnect/private_keys" "$RUNNER_TEMP/life-ios-signing" keys project ci dist
