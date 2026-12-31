@@ -1,0 +1,53 @@
+name: Railroad Mandate for iPhone and iPad to TestFlight (free Mac in a public repo)
+# Owner 31 Dec 2026: "put it on Apple internal testing". Made the same way as Warfront's (ios-testflight.yml): this public repository holds
+# NO game code and NO keys. Our own server packs the game as ONE private file, downloaded with the link in the only secret here,
+# WARFRONT_BUILDS_URL; the steps themselves are in that file (tools/ios/build.sh). Nothing is kept: no artifacts, no uploaded logs, and the
+# work folder is deleted at the end. TestFlight only: App Review comes after the owner has played the build.
+on:
+  workflow_dispatch:
+    inputs:
+      build: {description: "Build number made by the server, e.g. 83", required: true}
+permissions:
+  contents: read
+concurrency:
+  group: railroad-ios
+  cancel-in-progress: false
+jobs:
+  # A 1-minute Linux check first, so no Mac starts when the server has not made the input yet.
+  ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The iPhone input must be on the game server
+        env:
+          BASE: ${{ secrets.WARFRONT_BUILDS_URL }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          [ -n "$BASE" ] || { echo "::error::Secret WARFRONT_BUILDS_URL is missing"; exit 1; }
+          [[ "$BUILD" =~ ^[0-9]+$ ]] || { echo "::error::build looks wrong"; exit 1; }
+          curl -fsI "$BASE/railroad-ios-input-$BUILD.tar" >/dev/null || { echo "::error::No iPhone input for build $BUILD on the game server yet"; exit 1; }
+          echo "The input for build $BUILD is ready."
+  ios:
+    needs: ready
+    runs-on: macos-15-intel
+    timeout-minutes: 240
+    steps:
+      - name: Download the iPhone input from the game server (private link)
+        env:
+          BASE: ${{ secrets.WARFRONT_BUILDS_URL }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "$BASE/railroad-ios-input-$BUILD.tar" -o "$RUNNER_TEMP/in.tar"
+          tar -xf "$RUNNER_TEMP/in.tar" && rm -f "$RUNNER_TEMP/in.tar"
+          for f in asc-key-id asc-issuer-id apple-team-id asc-key.p8; do test -s "keys/$f" || { echo "::error::keys/$f missing in the input"; exit 1; }; done
+          for f in asc-key-id asc-issuer-id apple-team-id; do echo "::add-mask::$(tr -d '\r\n' < keys/$f)"; done
+          test -x source/tools/ios/build.sh
+      - name: Build, sign and send to TestFlight
+        run: source/tools/ios/build.sh
+      - name: Remove the temporary certificate, profile, keychain and key
+        if: always()
+        run: |
+          export ASC_KEYS="$PWD/keys" ASC_STATE="$RUNNER_TEMP/railroad-ios-signing/state.json"
+          if [ -f "$ASC_STATE" ] && [ -f source/tools/ios/asc.py ]; then python3 source/tools/ios/asc.py cleanup || true; fi
+          rm -rf "$HOME/.appstoreconnect/private_keys" "$RUNNER_TEMP/railroad-ios-signing" keys source dist
