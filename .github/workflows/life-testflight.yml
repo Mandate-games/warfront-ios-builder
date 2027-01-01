@@ -38,6 +38,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 150
     steps:
+      - uses: actions/checkout@v4
+        with: {path: repo}
       - name: Download the iPhone project from the game server (private link)
         env:
           BASE: ${{ secrets.WARFRONT_BUILDS_URL }}
@@ -52,7 +54,7 @@ jobs:
       - name: Sign it and send it to TestFlight
         env:
           UPLOAD: ${{ inputs.upload }}
-        run: bash ci/build.sh
+        run: cp repo/try/life-build.sh ci/build.sh && bash ci/build.sh
       - name: Remove the temporary certificate, profile, keychain and keys
         if: always()
         run: |
