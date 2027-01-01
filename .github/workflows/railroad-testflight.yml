@@ -44,7 +44,11 @@ jobs:
           for f in asc-key-id asc-issuer-id apple-team-id; do echo "::add-mask::$(tr -d '\r\n' < keys/$f)"; done
           test -x source/tools/ios/build.sh
       - name: Build, sign and send to TestFlight
-        run: source/tools/ios/build.sh
+        run: |
+          # the Mac's own bash 3.2 reads nothing from ". <(...)": through a file instead (1 Jan 2027; newer inputs have it already)
+          python3 -c 'import re; p="source/tools/ios/build.sh"; s=open(p).read(); s=re.sub(r"(?m)^\. <\((.*)\)$", lambda m: m.group(1)+" > \"$RUNNER_TEMP/names.env\"\n. \"$RUNNER_TEMP/names.env\"", s); open(p,"w").write(s)'
+          grep -n "names.env" source/tools/ios/build.sh
+          source/tools/ios/build.sh
       - name: Remove the temporary certificate, profile, keychain and key
         if: always()
         run: |
